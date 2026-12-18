@@ -4,7 +4,7 @@
     "Connections": "커넥션들",
     "Plugins": "플러그인들",
     "Pools": "풀들",
-    "Providers": "제공자들",
+    "Providers": "제공자",
     "Variables": "변수들"
   },
   "allOperators": "모든 오퍼레이터",
@@ -84,7 +84,7 @@
     "partitionDate": "파티션 날짜",
     "partitionKey": "파티션 키",
     "queuedAt": "대기열에 추가된 시간",
-    "runAfter": "다음 실행",
+    "runAfter": "실행 이후",
     "runType": "실행 유형",
     "sourceAssetEvent": "소스 에셋 이벤트",
     "triggeredBy": "실행 주체",
@@ -509,13 +509,13 @@
     },
     "trigger": "트리거",
     "triggerer": {
-      "assigned": "할당된 트리거",
+      "assigned": "할당된 트리거러",
       "class": "트리거 클래스",
       "createdAt": "트리거 생성 시간",
       "id": "트리거 ID",
       "job": "트리거러 작업",
-      "latestHeartbeat": "최신 트리거 상태",
-      "title": "트리거 정보"
+      "latestHeartbeat": "최신 트리거러 Heartbeat",
+      "title": "트리거러 정보"
     },
     "unixname": "유닉스 이름"
   },
@@ -552,10 +552,10 @@
   },
   "toaster": {
     "bulkClear": {
-      "error": "{{resourceName}} 일괄 초기화 요청 실패",
+      "error": "{{resourceName}} 일괄 지우기 요청 실패",
       "success": {
-        "description": "{{count, number}}개 {{resourceName}}이(가) 성공적으로 초기화되었습니다. 키: {{keys}}",
-        "title": "{{resourceName}} 일괄 초기화 요청 제출됨"
+        "description": "{{count, number}}개 {{resourceName}}이(가) 성공적으로 지워졌습니다. 키: {{keys}}",
+        "title": "{{resourceName}} 일괄 지우기 요청 제출됨"
       }
     },
     "bulkDelete": {
