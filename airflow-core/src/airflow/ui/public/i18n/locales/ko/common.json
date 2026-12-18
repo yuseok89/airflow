@@ -140,7 +140,7 @@
   "expression": {
     "all": "모두",
     "and": "그리고",
-    "any": "모든",
+    "any": "하나 이상",
     "hiddenAsset": "숨겨진 에셋",
     "or": "또는"
   },
@@ -263,7 +263,7 @@
     "backfill": "백필",
     "manual": "수동",
     "operator_triggered": "오퍼레이터 트리거",
-    "scheduled": "예정됨"
+    "scheduled": "스케줄"
   },
   "scroll": {
     "direction": {
