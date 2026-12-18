@@ -235,7 +235,7 @@
       "label": "그래프 방향"
     },
     "graphFilters": {
-      "clearFilters": "필터 지우기",
+      "clearFilters": "필터 초기화",
       "durationGte": "최소 실행 시간(초)",
       "durationGteHint": "매핑된 태스크의 경우 모든 인스턴스에 걸친 총 소요 시간을 기준으로 합니다.",
       "mapIndex": "최소 맵 인덱스",
@@ -255,7 +255,7 @@
     },
     "taskStreamFilter": {
       "activeFilter": "필터 적용하기",
-      "clearFilter": "필터 지우기",
+      "clearFilter": "필터 초기화",
       "clickTask": "필터 기준으로 사용할 태스크를 선택하려면 클릭하세요",
       "depth": "깊이",
       "direction": "방향",
