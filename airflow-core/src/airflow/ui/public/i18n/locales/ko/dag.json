@@ -93,7 +93,7 @@
     "buttons": {
       "newerRuns": "더 최근 실행",
       "olderRuns": "이전 실행",
-      "resetToLatest": "최신 실행으로 이동",
+      "resetToLatest": "최신 실행으로 돌아가기",
       "toggleGroup": "그룹 토글",
       "toggleMappedTask": "매핑된 태스크 토글"
     },
@@ -139,7 +139,7 @@
     "info": "정보",
     "noTryNumber": "시도 횟수 없음",
     "search": {
-      "matchCount": "{{total, number}}개 중 {{current, number}}개",
+      "matchCount": "{{current, number}} / {{total, number}}",
       "nextMatch": "다음 일치 항목",
       "noMatches": "일치하는 결과 없음",
       "placeholder": "로그 검색",
@@ -167,7 +167,7 @@
       },
       "title": "실행별 반복 횟수"
     },
-    "iterationLabel": "반복 {{index}}",
+    "iterationLabel": "{{index}}번째 반복",
     "iterations": "반복",
     "outcome": "결과",
     "reason": {
