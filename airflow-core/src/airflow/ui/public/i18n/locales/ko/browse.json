@@ -75,7 +75,7 @@
       "firstFailedAt": "실패 시작 시점",
       "lastFailedAt": "마지막 실패 시점",
       "noReadableScheduledDags": "읽을 수 있는 Dag 없음",
-      "scheduledDags": "스케줄된 Dag"
+      "scheduledDags": "예약된 Dag"
     },
     "filters": {
       "triggererHostname": "트리거러 호스트 이름"
