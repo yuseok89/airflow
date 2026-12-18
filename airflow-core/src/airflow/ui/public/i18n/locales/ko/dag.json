@@ -26,7 +26,7 @@
     "noRuns": "실행이 없습니다",
     "plannedRunsCapped": "이 Dag는 계획된 실행이 너무 많아 모두 표시할 수 없습니다. 가장 이른 실행만 표시합니다.",
     "totalRuns": "총 실행 수",
-    "week": "주 {{weekNumber}}",
+    "week": "{{weekNumber}}주차",
     "weekdays": {
       "friday": "금",
       "monday": "월",

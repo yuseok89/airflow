@@ -263,7 +263,7 @@
     "backfill": "백필",
     "manual": "수동",
     "operator_triggered": "오퍼레이터 트리거",
-    "scheduled": "예정됨"
+    "scheduled": "스케줄"
   },
   "scroll": {
     "direction": {
@@ -501,7 +501,7 @@
     "queuedWhen": "대기열에 추가된 시간",
     "renderedMapIndex": "렌더링된 맵 인덱스",
     "retryAt": "재시도 예정 시간",
-    "scheduledWhen": "예정된 시간",
+    "scheduledWhen": "예약된 시간",
     "stateReason": "상태 이유",
     "stateReasonSummary": {
       "failed": "{{totalTries}}회 중 {{tryNumber}}번째 시도에서 중단됨",
@@ -545,7 +545,7 @@
   },
   "timezone": "시간대",
   "timezoneModal": {
-    "current-timezone": "현재 시간:",
+    "current-timezone": "현재 시간대",
     "placeholder": "시간대 선택",
     "title": "시간대 선택",
     "utc": "UTC (협정 세계시)"
