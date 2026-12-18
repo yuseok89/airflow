@@ -90,7 +90,7 @@
     "lastTaskInstance_other": "마지막 {{count, number}}개 태스크 인스턴스",
     "medianTotalDuration": "총: {{duration}}",
     "queuedDuration": "대기열 대기 시간",
-    "runAfter": "실행 이후",
+    "runAfter": "실행 가능 시각",
     "runDuration": "실행 기간"
   },
   "fileUpload": {

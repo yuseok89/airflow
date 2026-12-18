@@ -38,7 +38,7 @@
       "connectionTypeFields": "{{connectionType}} 필드",
       "connectionTypeRequired": "커넥션 유형은 필수 항목입니다",
       "extraFieldsJson": "추가 필드 JSON",
-      "helperText": "커넥션 유형이 보이지 않나요? 해당 Airflow 제공자 패키지가 설치되어 있는지 확인하세요.",
+      "helperText": "커넥션 유형이 보이지 않나요? 해당 Airflow Provider 패키지가 설치되어 있는지 확인하세요.",
       "helperTextForDuplicatedRedactedFields": "('***')로 마스킹된 필드는 복사되지 않습니다. 새 커넥션에 직접 입력하세요.",
       "helperTextForRedactedFields": "('***')로 마스킹된 필드는 수정하지 않으면 그대로 유지됩니다.",
       "selectConnectionType": "커넥션 유형 선택",
@@ -145,8 +145,8 @@
       "packageName": "패키지 이름",
       "version": "버전"
     },
-    "provider_one": "제공자",
-    "provider_other": "제공자"
+    "provider_one": "Provider",
+    "provider_other": "Providers"
   },
   "variables": {
     "add": "변수 추가",
