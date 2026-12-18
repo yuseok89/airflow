@@ -54,7 +54,7 @@
     "fileLocation": "파일 위치",
     "hasTaskConcurrencyLimits": "태스크 동시성 제한 존재 여부",
     "lastExpired": "마지막 만료 시점",
-    "lastParseDuration": "마지막 파싱 기간",
+    "lastParseDuration": "마지막 파싱 소요 시간",
     "lastParsed": "마지막 파싱 시점",
     "latestDagVersion": "최신 Dag 버전",
     "latestRun": "최근 실행",
@@ -110,7 +110,7 @@
     "hotkey": "d",
     "tooltip": "{{hotkey}} 키를 눌러 로그를 다운로드하세요."
   },
-  "duration": "기간",
+  "duration": "소요 시간",
   "edit": "편집",
   "endDate": "종료일",
   "error": {
@@ -150,8 +150,8 @@
     "allIterations": "전체",
     "completedAt": "완료 시간",
     "date": "날짜",
-    "durationFrom": "기간 (시작)",
-    "durationTo": "기간 (종료)",
+    "durationFrom": "소요 시간 (시작)",
+    "durationTo": "소요 시간 (종료)",
     "endTime": "종료 시간",
     "iteration": "반복",
     "logicalDateFrom": "논리적 날짜 (시작)",
