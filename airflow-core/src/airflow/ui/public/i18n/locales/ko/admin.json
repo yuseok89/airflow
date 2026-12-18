@@ -145,8 +145,8 @@
       "packageName": "패키지 이름",
       "version": "버전"
     },
-    "provider_one": "제공자",
-    "provider_other": "제공자"
+    "provider_one": "Provider",
+    "provider_other": "Providers"
   },
   "variables": {
     "add": "변수 추가",

@@ -83,15 +83,15 @@
     }
   },
   "durationChart": {
-    "duration": "기간 (초)",
+    "duration": "소요 시간 (초)",
     "lastDagRun_one": "마지막 Dag 실행",
     "lastDagRun_other": "마지막 {{count, number}}개 Dag 실행",
     "lastTaskInstance_one": "마지막 태스크 인스턴스",
     "lastTaskInstance_other": "마지막 {{count, number}}개 태스크 인스턴스",
     "medianTotalDuration": "총: {{duration}}",
     "queuedDuration": "대기열 대기 시간",
-    "runAfter": "실행 후",
-    "runDuration": "실행 기간"
+    "runAfter": "실행 가능 시각",
+    "runDuration": "실행 소요 시간"
   },
   "fileUpload": {
     "files_other": "{{count, number}}개 파일"

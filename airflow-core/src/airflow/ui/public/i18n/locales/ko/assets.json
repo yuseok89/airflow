@@ -65,7 +65,7 @@
     }
   },
   "producingTasks": "생성 중인 태스크",
-  "scheduledDags": "스케줄 된 Dags",
+  "scheduledDags": "스케줄된 Dags",
   "scheduling": "스케줄링",
   "searchPlaceholder": "에셋 검색",
   "taskDependencies": "태스크 종속성",

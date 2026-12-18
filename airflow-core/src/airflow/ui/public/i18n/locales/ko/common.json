@@ -4,7 +4,7 @@
     "Connections": "커넥션들",
     "Plugins": "플러그인들",
     "Pools": "풀들",
-    "Providers": "제공자들",
+    "Providers": "Providers",
     "Variables": "변수들"
   },
   "allOperators": "모든 오퍼레이터",
@@ -54,7 +54,7 @@
     "fileLocation": "파일 위치",
     "hasTaskConcurrencyLimits": "태스크 동시성 제한 존재 여부",
     "lastExpired": "마지막 만료 시점",
-    "lastParseDuration": "마지막 파싱 기간",
+    "lastParseDuration": "마지막 파싱 소요 시간",
     "lastParsed": "마지막 파싱 시점",
     "latestDagVersion": "최신 Dag 버전",
     "latestRun": "최근 실행",
@@ -84,7 +84,7 @@
     "partitionDate": "파티션 날짜",
     "partitionKey": "파티션 키",
     "queuedAt": "대기열에 추가된 시간",
-    "runAfter": "다음 실행",
+    "runAfter": "실행 가능 시각",
     "runType": "실행 유형",
     "sourceAssetEvent": "소스 에셋 이벤트",
     "triggeredBy": "실행 주체",
@@ -110,7 +110,7 @@
     "hotkey": "d",
     "tooltip": "{{hotkey}} 키를 눌러 로그를 다운로드하세요."
   },
-  "duration": "기간",
+  "duration": "소요 시간",
   "edit": "편집",
   "endDate": "종료일",
   "error": {
@@ -140,7 +140,7 @@
   "expression": {
     "all": "모두",
     "and": "그리고",
-    "any": "모든",
+    "any": "하나 이상",
     "hiddenAsset": "숨겨진 에셋",
     "or": "또는"
   },
@@ -150,8 +150,8 @@
     "allIterations": "전체",
     "completedAt": "완료 시간",
     "date": "날짜",
-    "durationFrom": "기간 (시작)",
-    "durationTo": "기간 (종료)",
+    "durationFrom": "소요 시간 (시작)",
+    "durationTo": "소요 시간 (종료)",
     "endTime": "종료 시간",
     "iteration": "반복",
     "logicalDateFrom": "논리적 날짜 (시작)",
@@ -163,8 +163,8 @@
     "maxActiveRunsFrom": "최대 활성 실행 수 (시작)",
     "maxActiveRunsTo": "최대 활성 실행 수 (종료)",
     "removeFilter": "필터 제거",
-    "runAfterFrom": "실행 이후 (시작)",
-    "runAfterTo": "실행 이후 (종료)",
+    "runAfterFrom": "실행 가능 시각 (시작)",
+    "runAfterTo": "실행 가능 시각 (종료)",
     "searchAsset": "에셋 검색",
     "selectDateRange": "날짜 범위 선택",
     "selectDateTime": "날짜 및 시간 선택",
@@ -263,7 +263,7 @@
     "backfill": "백필",
     "manual": "수동",
     "operator_triggered": "오퍼레이터 트리거",
-    "scheduled": "예정됨"
+    "scheduled": "스케줄"
   },
   "scroll": {
     "direction": {
@@ -292,22 +292,22 @@
   "settings": {
     "clearing": {
       "keepTaskState": {
-        "helper": "태스크 인스턴스를 지울 때 태스크 상태 저장소 항목을 삭제하지 않고 기본으로 유지합니다.",
-        "label": "지울 때 태스크 상태 유지"
+        "helper": "태스크 인스턴스를 초기화할 때 태스크 상태 저장소 항목을 삭제하지 않고 기본으로 유지합니다.",
+        "label": "초기화할 때 태스크 상태 유지"
       },
       "preventRunningTask": {
-        "helper": "태스크 인스턴스를 지울 때 현재 실행 중인 태스크를 건너뜁니다.",
-        "label": "실행 중인 태스크 지우기 방지"
+        "helper": "태스크 인스턴스를 초기화할 때 현재 실행 중인 태스크를 건너뜁니다.",
+        "label": "실행 중인 태스크 초기화 방지"
       },
       "runSelection": {
-        "helper": "Dag 실행을 지울 때 기본으로 선택되는 옵션입니다.",
-        "label": "Dag 실행 지우기 기본 선택"
+        "helper": "Dag 실행을 초기화할 때 기본으로 선택되는 옵션입니다.",
+        "label": "Dag 실행 초기화 기본 선택"
       },
       "taskSelection": {
-        "helper": "태스크 인스턴스를 지울 때 기본으로 선택되는 옵션입니다.",
-        "label": "태스크 지우기 기본 선택"
+        "helper": "태스크 인스턴스를 초기화할 때 기본으로 선택되는 옵션입니다.",
+        "label": "태스크 초기화 기본 선택"
       },
-      "title": "지우기"
+      "title": "태스크 초기화"
     },
     "dagsList": {
       "recentTasks": {
@@ -374,8 +374,8 @@
       "search": "검색"
     },
     "descriptions": {
-      "clearRun": "$t(dagRun_one) 지우기",
-      "clearTaskInstance": "$t(taskInstance_one) 지우기",
+      "clearRun": "$t(dagRun_one) 초기화",
+      "clearTaskInstance": "$t(taskInstance_one) 초기화",
       "downloadLogs": "로그 다운로드",
       "focusFilterSearch": "필터 검색창 포커스",
       "focusLogSearch": "로그 검색창 포커스",
@@ -509,13 +509,13 @@
     },
     "trigger": "트리거",
     "triggerer": {
-      "assigned": "할당된 트리거",
+      "assigned": "할당된 트리거러",
       "class": "트리거 클래스",
       "createdAt": "트리거 생성 시간",
       "id": "트리거 ID",
       "job": "트리거러 작업",
-      "latestHeartbeat": "최신 트리거 상태",
-      "title": "트리거 정보"
+      "latestHeartbeat": "최신 트리거러 Heartbeat",
+      "title": "트리거러 정보"
     },
     "unixname": "유닉스 이름"
   },
