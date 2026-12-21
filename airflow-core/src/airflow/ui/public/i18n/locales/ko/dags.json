@@ -57,10 +57,10 @@
       "title": "영향을 받는 태스크: {{count, number}}"
     },
     "clear": {
-      "button": "{{type}} 지우기",
-      "buttonTooltip": "Shift+C를 눌러 지우기",
-      "error": "{{type}}을(를) 지우지 못했습니다.",
-      "title": "{{type}} 지우기"
+      "button": "{{type}} 초기화",
+      "buttonTooltip": "Shift+C를 눌러 초기화",
+      "error": "{{type}}을(를) 초기화하지 못했습니다.",
+      "title": "{{type}} 초기화"
     },
     "clearAllMapped": {
       "button": "매핑된 태스크 전체 초기화",
@@ -68,8 +68,8 @@
       "title": "매핑된 태스크 인스턴스 전체 초기화"
     },
     "confirmationDialog": {
-      "description": "태스크가 현재 {{time}}에 사용자 {{user}} 님에 의해 시작되어, 현재 {{state}} 상태입니다. \n실행이 완료되거나 태스크 지우기 대화 상자에서 \"실행 중인 태스크 재실행 방지\" 옵션을 선택 해제할 때까지 이 태스크를 지울 수 없습니다.",
-      "title": "태스크 인스턴스를 삭제할 수 없습니다."
+      "description": "태스크가 현재 {{time}}에 사용자 {{user}} 님에 의해 시작되어, 현재 {{state}} 상태입니다. \n실행이 완료되거나 태스크 초기화 대화 상자에서 \"실행 중인 태스크 재실행 방지\" 옵션을 선택 해제할 때까지 이 태스크를 초기화할 수 없습니다.",
+      "title": "태스크 인스턴스를 초기화할 수 없습니다."
     },
     "delete": {
       "button": "{{type}} 삭제",
@@ -95,12 +95,12 @@
     },
     "options": {
       "downstream": "다운스트림",
-      "existingTasks": "기존 태스크 지우기",
+      "existingTasks": "기존 태스크 초기화",
       "future": "미래",
-      "includeDependentDags": "종속된 Dag의 태스크 지우기",
+      "includeDependentDags": "종속된 Dag의 태스크 초기화",
       "keepTaskState": "태스크 상태 유지 후 재개",
       "laterIterations": "이후 반복",
-      "onlyFailed": "실패한 태스크만 지우기",
+      "onlyFailed": "실패한 태스크만 초기화",
       "past": "과거",
       "preventRunningTasks": "실행 중인 태스크 재실행 방지",
       "queueNew": "새 태스크 대기열에 추가",
@@ -140,8 +140,8 @@
       "desc": "표시 이름으로 정렬 (Z-A)"
     },
     "lastRunAfter": {
-      "asc": "최신 실행 이후로 정렬 (이전-최신)",
-      "desc": "최신 실행 이후로 정렬 (최신-이전)"
+      "asc": "최신 실행 가능 시각으로 정렬 (이전-최신)",
+      "desc": "최신 실행 가능 시각으로 정렬 (최신-이전)"
     },
     "lastRunState": {
       "asc": "최신 실행 상태로 정렬 (A-Z)",
