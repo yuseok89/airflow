@@ -93,7 +93,7 @@ An empty folder at the source is kept, in the form the destination has for it.
   turns into a directory.
 
 A folder that holds something needs no marker, so its marker is not copied. Folders are never in the
-list ``copy_prefix`` returns. If a file at the destination has the name of an empty folder,
+list ``copy_prefix`` returns, and the destination itself is not created for an empty source prefix. If a file at the destination has the name of an empty folder or of one of its parents,
 ``FileExistsError`` is raised before anything is copied, except on S3 and GCS, where both can exist.
 No empty folder is created with ``match_glob`` or ``keep_structure=False``. To turn this off, pass an
 ``entries_filter`` that drops the rows whose ``type`` is ``directory`` or whose ``name`` ends in ``/``.

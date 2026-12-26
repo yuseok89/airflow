@@ -325,14 +325,14 @@ class TestEmptyFolders:
     def test_file_in_the_way_raises_before_copying(self, local, if_exists):
         src, dst = local
         _write(dst, {"lonely/inner": b"a file"})
-        with pytest.raises(FileExistsError, match="a file has the same name"):
+        with pytest.raises(FileExistsError, match="is, or would be, a file"):
             copy_prefix(src, dst, if_exists=if_exists)
         assert _read_all(dst) == {"lonely/inner": b"a file"}
 
     @mock.patch.object(path_copy, "list_prefix", autospec=True)
     def test_source_file_and_marker_of_the_same_name_raise_on_directories(self, mock_list, tmp_path):
         mock_list.return_value = _build_rows("x", "x/")
-        with pytest.raises(FileExistsError, match="a file has the same name"):
+        with pytest.raises(FileExistsError, match="is, or would be, a file"):
             copy_prefix(ObjectStoragePath("memory://bucket/src"), ObjectStoragePath(f"file://{tmp_path}"))
 
     @mock.patch.object(path_copy, "list_prefix", autospec=True)
@@ -344,14 +344,14 @@ class TestEmptyFolders:
     @pytest.mark.parametrize(
         ("protocol", "expected"),
         [
-            ("s3", mock.call.pipe_file("bucket/x/", b"")),
+            ("s3", mock.call.call_s3("put_object", Bucket="bucket", Key="x/", Body=b"")),
             ("gs", mock.call.pipe_file("bucket/x/", b"")),
             ("abfs", mock.call.open("bucket/x", "wb", metadata={"hdi_isfolder": "true"})),
             ("sftp", mock.call.makedirs("bucket/x", exist_ok=True)),
         ],
     )
     def test_folder_is_created_the_way_the_storage_keeps_it(self, protocol, expected):
-        fs = mock.MagicMock(spec=MemoryFileSystem)
+        fs = mock.MagicMock(spec=[*dir(MemoryFileSystem), "call_s3"])
         path_copy._create_folder(mock.Mock(spec=ObjectStoragePath, protocol=protocol, path="bucket/x", fs=fs))
         assert fs.mock_calls[0] == expected
 
@@ -367,6 +367,58 @@ class TestEmptyFolders:
                 path_copy._plan_folders(dst, ["x"], [])
         else:
             assert path_copy._plan_folders(dst, ["x"], []) == [path]
+
+    @pytest.mark.parametrize("blocker", ["lonely", "sub"])
+    def test_file_in_place_of_a_parent_raises_before_copying(self, local, blocker):
+        src, dst = local
+        src.fs.makedirs(f"{src.path}/sub/empty", exist_ok=True)
+        _write(src, {"0.txt": b"0"})
+        _write(dst, {blocker: b"a file"})
+        with pytest.raises(FileExistsError, match=f"dst/{blocker} is, or would be, a file"):
+            copy_prefix(src, dst)
+        assert _read_all(dst) == {blocker: b"a file"}
+
+    @mock.patch.object(path_copy, "list_prefix", autospec=True)
+    def test_source_file_in_place_of_a_parent_raises(self, mock_list, tmp_path):
+        mock_list.return_value = _build_rows("x", "x/inner/")
+        with pytest.raises(FileExistsError, match="x is, or would be, a file"):
+            copy_prefix(ObjectStoragePath("memory://bucket/src"), ObjectStoragePath(f"file://{tmp_path}"))
+
+    def test_azure_folder_can_have_a_file_in_place_of_its_parent(self):
+        dst = mock.MagicMock(spec=ObjectStoragePath, protocol="abfs")
+        dst.__truediv__.return_value.fs.info.side_effect = FileNotFoundError
+        assert path_copy._plan_folders(dst, ["x/inner"], ["x"]) == [dst / "x/inner"]
+
+    def test_new_s3_marker_is_not_hidden_by_a_cached_listing(self):
+        fs = mock.Mock(spec=[*dir(MemoryFileSystem), "call_s3"])
+        path_copy._create_folder(mock.Mock(spec=ObjectStoragePath, protocol="s3", path="bucket/x", fs=fs))
+        assert fs.mock_calls[-1] == mock.call.invalidate_cache("bucket/x")
+
+    @pytest.mark.parametrize("key", ["/tmp/x/", "/tmp/x.txt"])
+    @mock.patch.object(path_copy, "list_prefix", autospec=True)
+    def test_leading_slash_key_raises(self, mock_list, key, tmp_path):
+        mock_list.return_value = _build_rows(key)
+        with pytest.raises(ValueError, match="empty first segment"):
+            copy_prefix(ObjectStoragePath("memory://bucket/src"), ObjectStoragePath(f"file://{tmp_path}/dst"))
+
+    @pytest.mark.parametrize("protocol", ["s3", "gs", "sftp"])
+    def test_only_a_marker_is_written_without_permission_to_look(self, protocol):
+        fs = mock.Mock(spec=MemoryFileSystem)
+        fs.info.side_effect = PermissionError("Forbidden")
+        path = mock.Mock(spec=ObjectStoragePath, protocol=protocol, path="bucket/x", fs=fs)
+        if protocol == "sftp":
+            with pytest.raises(PermissionError):
+                path_copy._get_type(path)
+        else:
+            assert path_copy._get_type(path) is None
+
+    def test_cached_listing_of_the_destination_is_not_trusted(self):
+        dst = mock.MagicMock(spec=ObjectStoragePath, protocol="s3")
+        dst.fs = dst.__truediv__.return_value.fs
+        dst.fs.info.side_effect = lambda path: {
+            "type": "file" if dst.fs.invalidate_cache.called else "directory"
+        }
+        assert path_copy._plan_folders(dst, ["x"], []) == [dst / "x"]
 
     def test_existing_folder_is_not_written_again(self):
         dst = mock.MagicMock(spec=ObjectStoragePath, protocol="s3")
@@ -386,7 +438,40 @@ class TestEmptyFolders:
                 path_copy._get_type(path)
 
 
+class TestObjectStoreListing:
+    @pytest.mark.parametrize("protocol", ["s3", "gs", "abfs"])
+    def test_folder_does_not_hide_a_file_of_the_same_name(self, protocol):
+        def find(prefix, detail, withdirs):
+            rows = {f"b/src/{key}": {"size": 1, "type": "file"} for key in ("x", "x/y.txt")}
+            if withdirs:
+                rows["b/src/x"] = {"size": 0, "type": "directory"}
+            return rows
+
+        src = mock.Mock(spec=ObjectStoragePath, protocol=protocol, path="b/src")
+        src.fs = mock.Mock(spec=MemoryFileSystem, find=find)
+        rows = [(row["name"], row["type"]) for row in list_prefix(src, include_folders=True)]
+        assert [name for name, kind in rows if kind == "file"] == ["b/src/x", "b/src/x/y.txt"]
+        # S3 has no folders besides the markers, which a plain listing returns.
+        assert (("b/src/x", "directory") in rows) is (protocol != "s3")
+
+    def test_folders_are_left_out_unless_asked_for(self):
+        src = mock.Mock(spec=ObjectStoragePath, protocol="s3", path="b/src")
+        src.fs = mock.Mock(spec=MemoryFileSystem)
+        src.fs.find.return_value = {"b/src/x/": {"size": 0, "type": "file"}}
+        assert list_prefix(src) == []
+        assert [row["name"] for row in list_prefix(src, include_folders=True)] == ["b/src/x/"]
+
+
 class TestAzureListing:
+    def test_blob_marked_as_a_file_is_not_looked_up(self):
+        src = mock.Mock(spec=ObjectStoragePath, protocol="abfs", path="c/src")
+        src.fs = mock.Mock(spec=MemoryFileSystem)
+        src.fs.find.return_value = {
+            "c/src/e": {"size": 0, "type": "file", "metadata": {"is_directory": "false"}}
+        }
+        assert [row["type"] for row in list_prefix(src)] == ["file"]
+        src.fs.info.assert_not_called()
+
     @pytest.mark.parametrize(
         ("include_folders", "expected"),
         [
@@ -400,7 +485,9 @@ class TestAzureListing:
             f"c/src/{key}": {"name": f"c/src/{key}", "size": size, "type": "file"}
             for key, size in {"a.txt": 1, "empty.txt": 0, "marker": 0}.items()
         }
-        fs.info.side_effect = lambda name: {"type": "directory" if name == "c/src/marker" else "file"}
+        fs.info.side_effect = lambda name, refresh: {
+            "type": "directory" if name == "c/src/marker" else "file"
+        }
         src = mock.Mock(spec=ObjectStoragePath, protocol="abfs", path="c/src", fs=fs)
         rows = list_prefix(src, include_folders=include_folders)
         assert [(row["name"].removeprefix("c/src/"), row["type"]) for row in rows] == expected

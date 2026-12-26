@@ -85,14 +85,19 @@ def read_files(root: ObjectStoragePath) -> dict[str, bytes]:
     return result
 
 
-def read_folders(root: ObjectStoragePath) -> list[str]:
-    """Return the relative key of every folder under ``root``, however the storage keeps it."""
+def read_empty_folders(root: ObjectStoragePath) -> list[str]:
+    """Return the relative key of every folder under ``root`` that holds nothing."""
     from airflow.providers.common.io.path_copy import list_prefix
 
     prefix = str(root.path).strip("/")
     rows = list_prefix(root, include_folders=True)
-    names = {str(r["name"]).strip("/") for r in rows if r["type"] == "directory" or r["name"].endswith("/")}
-    return sorted(name.removeprefix(f"{prefix}/") for name in names)
+    names = {str(r["name"]).strip("/") for r in rows}
+    folders = {str(r["name"]).strip("/") for r in rows if r["type"] == "directory" or r["name"].endswith("/")}
+    return sorted(
+        folder.removeprefix(f"{prefix}/")
+        for folder in folders
+        if not any(name.startswith(f"{folder}/") for name in names)
+    )
 
 
 def interrupt_copies(
@@ -175,7 +180,7 @@ class StorageBehaviourSuite:
         copied = self._copy(source_root, destination_root)
         assert [item.relative_key for item in copied] == ["sub/b.txt"]
         assert read_files(destination_root) == {"sub/b.txt": b"b"}
-        assert read_folders(destination_root) == ["lonely", "sub", "sub/inner"]
+        assert read_empty_folders(destination_root) == ["lonely", "sub/inner"]
         assert self._copy(source_root, destination_root) == []
 
     def test_glob_star_stays_in_one_path_component(self, source_root, destination_root):

@@ -90,7 +90,8 @@ _FLAT_PROTOCOLS = frozenset({"s3", "s3a", "gs", "gcs", "abfs", "abfss", "az", "a
 _OBJECT_STORE_PROTOCOLS = _FLAT_PROTOCOLS - {"memory"}
 
 # An empty folder is stored there as an empty object whose key ends in "/".
-_SLASH_MARKER_PROTOCOLS = frozenset({"s3", "s3a", "gs", "gcs"})
+_S3_PROTOCOLS = frozenset({"s3", "s3a"})
+_SLASH_MARKER_PROTOCOLS = _S3_PROTOCOLS | {"gs", "gcs"}
 
 # Azure Blob Storage and ADLS Gen2 share these schemes. A key ending in "/" cannot be written to
 # Gen2, while an empty blob with this metadata is a folder on both.
@@ -177,43 +178,56 @@ def _is_folder(row: Mapping[str, Any]) -> bool:
 
 def _check_segments(name: str, rel: str) -> None:
     # Object stores accept such keys, but joined onto a path they resolve outside src and dst.
+    if rel.startswith("/"):
+        raise ValueError(f"Source key {name!r} has an empty first segment and cannot be copied safely")
     if any(part in (".", "..") for part in rel.split("/")):
         raise ValueError(f"Source key {name!r} has a '.' or '..' segment and cannot be copied safely")
 
 
 def list_prefix(src: ObjectStoragePath, *, include_folders: bool = False) -> list[dict[str, Any]]:
     """
-    List every object under ``src`` with a single ``find`` call.
+    List every object under ``src``.
 
     A missing prefix returns an empty list. Rows are sorted by name and keep
     ``name``, ``size`` and ``type``.
 
-    No per-key ``info`` or ``exists`` call is made, except for the empty blobs of an
-    Azure source: adlfs lists a folder marker there like an empty file, without the
-    trailing slash, and only ``info`` tells the two apart.
+    No per-key ``info`` or ``exists`` call is made, except on Azure for an empty blob
+    that is not marked as a file: adlfs lists a folder marker like an empty file, without
+    the trailing slash, and only ``info`` tells the two apart.
 
-    :param include_folders: Also return a row for each folder the filesystem knows. Storage
-        with real directories lists an empty one only this way.
+    :param include_folders: Also return folder rows. S3 has them only for folder markers. On
+        GCS and Azure this takes a second listing. On these three, a file and a folder may
+        have the same name.
     """
     prefix = _prefix_of(src)
-    try:
-        found = src.fs.find(prefix, detail=True, withdirs=include_folders)
-    except FileNotFoundError:
-        return []
+    protocol = src.protocol or "file"
+    # With withdirs, object stores put a folder row in the place of a file of the same name.
+    # A plain listing keeps the file. On S3 it has every folder marker too.
+    is_object_store = protocol in _SLASH_MARKER_PROTOCOLS | _AZURE_PROTOCOLS
+    listings = [_find(src, prefix, withdirs=include_folders and not is_object_store)]
+    if include_folders and is_object_store and protocol not in _S3_PROTOCOLS:
+        folders = _find(src, prefix, withdirs=True)
+        listings.append({name: info for name, info in folders.items() if info.get("type") == "directory"})
     rows = []
-    for name, raw_info in sorted(found.items()):
-        info = raw_info or {}
-        full = str(info.get("name") or name)
-        rel = _relative(full, prefix)
-        if not rel:
-            continue
-        kind = info.get("type") or "file"
-        if src.protocol in _AZURE_PROTOCOLS and kind == "file" and info.get("size") == 0:
-            kind = src.fs.info(full)["type"]
-            if kind == "directory" and not include_folders:
+    for found in listings:
+        for name, info in found.items():
+            full = str(info.get("name") or name)
+            if not _relative(full, prefix):
                 continue
-        rows.append({"name": full, "size": info.get("size"), "type": kind})
-    return rows
+            row = {"name": full, "size": info.get("size"), "type": info.get("type") or "file"}
+            if protocol in _AZURE_PROTOCOLS and row["type"] == "file" and row["size"] == 0:
+                if (info.get("metadata") or {}).get("is_directory") != "false":
+                    row["type"] = src.fs.info(full, refresh=True)["type"]
+            if include_folders or not _is_folder(row):
+                rows.append(row)
+    return sorted(rows, key=lambda row: row["name"])
+
+
+def _find(src: ObjectStoragePath, prefix: str, *, withdirs: bool) -> dict[str, Any]:
+    try:
+        return src.fs.find(prefix, detail=True, withdirs=withdirs)
+    except FileNotFoundError:
+        return {}
 
 
 def _list_source(src: ObjectStoragePath) -> Sequence[Mapping[str, Any]]:
@@ -323,6 +337,11 @@ def _get_type(path: ObjectStoragePath) -> str | None:
         return path.fs.info(str(path.path))["type"]
     except FileNotFoundError:
         return None
+    except PermissionError:
+        # S3 answers 403 for a missing key without list permission. Writing a marker again is harmless.
+        if path.protocol in _SLASH_MARKER_PROTOCOLS:
+            return None
+        raise
     except OSError as err:
         # smbprotocol raises its own OSError subclass for a missing path.
         if err.errno == errno.ENOENT:
@@ -339,23 +358,39 @@ def _plan_folders(
     :raises FileExistsError: if a file is, or would be written, where a folder has to go.
     """
     files = set(files)
+    protocol = dst.protocol or "file"
     # A key ending in "/" is an object of its own, so it can sit next to a file of the same name.
-    shares_name_with_file = (dst.protocol or "file") not in _SLASH_MARKER_PROTOCOLS
+    shares_name_with_file = protocol not in _SLASH_MARKER_PROTOCOLS
+    has_directories = shares_name_with_file and protocol not in _AZURE_PROTOCOLS
     missing = []
+    checked: dict[str, str | None] = {}
     for rel in folders:
-        path = dst / rel
-        existing = _get_type(path)
-        # Not left to the filesystem: FTP and SMB report success when a file is in the way.
-        if shares_name_with_file and (existing == "file" or rel in files):
-            raise FileExistsError(f"Cannot create the empty folder {path}: a file has the same name")
-        if existing != "directory":
-            missing.append(path)
+        if not checked:
+            # ``info`` answers from cached listings, which may miss what another client did.
+            dst.fs.invalidate_cache()
+        parts = rel.split("/")
+        for depth in range(1 if has_directories else len(parts), len(parts) + 1):
+            name = "/".join(parts[:depth])
+            if name not in checked:
+                checked[name] = _get_type(dst / name)
+            # Not left to the filesystem: FTP and SMB report success when a file is in the way.
+            if shares_name_with_file and (checked[name] == "file" or name in files):
+                raise FileExistsError(
+                    f"Cannot create the empty folder {dst / rel}: {dst / name} is, or would be, a file"
+                )
+        if checked[rel] != "directory":
+            missing.append(dst / rel)
     return missing
 
 
 def _create_folder(path: ObjectStoragePath) -> None:
     key = str(path.path).rstrip("/")
-    if path.protocol in _SLASH_MARKER_PROTOCOLS:
+    if path.protocol in _S3_PROTOCOLS:
+        # Before 2026.2.0, s3fs drops the trailing slash from a path and would empty the file ``key``.
+        bucket, _, name = key.partition("/")
+        path.fs.call_s3("put_object", Bucket=bucket, Key=f"{name}/", Body=b"")
+        path.fs.invalidate_cache(key)
+    elif path.protocol in _SLASH_MARKER_PROTOCOLS:
         path.fs.pipe_file(f"{key}/", b"")
     elif path.protocol in _AZURE_PROTOCOLS:
         with path.fs.open(key, "wb", metadata=_AZURE_FOLDER_METADATA):
