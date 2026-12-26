@@ -591,34 +591,37 @@ class SecretsMasker(logging.Filter):
         keeps every secret with its own item, also when one of its other secrets was replaced. An item
         that still looks like stored ones but cannot be told apart from them is restored from its own
         position when the list did not shrink. An item edited beyond its secrets is restored from its
-        own position only when no stored item is left over for another reason, such as being removed
-        while another item was added. Otherwise the one stored item left over is used, and anything
+        own position only when every other stored secret is accounted for, as a removed item and an
+        added one also keep the length. Otherwise the one stored item left over is used, and anything
         else raises rather than guessing.
         """
-        collapsed = not isinstance(shown_items, (list, tuple)) or len(shown_items) != len(old_items)
-        if collapsed:
-            # The list was shown collapsed into the mask, so its items have no form to match.
-            shown_items = [None] * len(old_items)
+        if not isinstance(shown_items, (list, tuple)) or len(shown_items) != len(old_items):
+            # The list was shown collapsed into the mask, so each of its items was hidden whole.
+            shown_items = [replacement] * len(old_items)
+
+        def get_form(item: Any) -> Any:
+            # Redacted the way the stored items were shown, so a secret typed in to replace a mask
+            # does not hide which stored item the rest of the item came from.
+            if is_sensitive:
+                return _make_hashable(self._redact_all(item, 0, replacement=replacement))
+            return _make_hashable(self.redact(item, replacement=replacement))
+
+        old_forms = [_make_hashable(item) for item in shown_items]
         old_by_form: dict[Any, list[int]] = defaultdict(list)
-        for j, form in enumerate(shown_items):
-            old_by_form[_make_hashable(form)].append(j)
+        for j, form in enumerate(old_forms):
+            old_by_form[form].append(j)
         new_by_form: dict[Any, list[int]] = defaultdict(list)
-        new_form: dict[int, Any] = {}
+        unmasked: list[int] = []
         for i, item in enumerate(new_items):
             if self._has_masked_value(item, is_sensitive, replacement):
-                # Redacted the way the stored items were shown, so a secret typed in to replace a mask
-                # does not hide which stored item the rest of the item came from.
-                shown_form = (
-                    self._redact_all(item, 0, replacement=replacement)
-                    if is_sensitive
-                    else self.redact(item, replacement=replacement)
-                )
-                new_form[i] = _make_hashable(shown_form)
-                new_by_form[new_form[i]].append(i)
+                new_by_form[get_form(item)].append(i)
+            else:
+                unmasked.append(i)
 
         # New item index -> index of the stored item its masked values come from.
         pairs: dict[int, int] = {}
-        edited: list[int] = []
+        edited: set[int] = set()
+        edited_beyond_secrets = False
         for form, new_indices in new_by_form.items():
             old_indices = old_by_form.get(form, [])
             # The k-th item still shown like this takes the k-th stored item shown like this. When the
@@ -626,20 +629,38 @@ class SecretsMasker(logging.Filter):
             if len(new_indices) == len(old_indices):
                 pairs.update(zip(new_indices, old_indices))
             else:
-                edited.extend(new_indices)
+                edited.update(new_indices)
+                edited_beyond_secrets = edited_beyond_secrets or not old_indices
 
         if edited:
             claimed = set(pairs.values())
-            unclaimed = [j for j in range(len(old_items)) if j not in claimed]
-            # A collapsed list has no forms, so its items can only be told apart by position.
-            edited_beyond_secrets = [] if collapsed else [i for i in edited if new_form[i] not in old_by_form]
-            # A removed item and an added one keep the length, so the length alone does not show that
-            # the positions still match.
+            # A stored item shown without a mask cannot be where a masked value came from.
+            unclaimed = {
+                j
+                for j, item in enumerate(shown_items)
+                if j not in claimed and self._has_masked_value(item, is_sensitive, replacement)
+            }
+            # An item whose secrets were all typed in was not removed, so it accounts for the stored
+            # item it looks like, preferably the one at its own position.
+            moved = []
+            for i in unmasked:
+                form = get_form(new_items[i])
+                if i in unclaimed and old_forms[i] == form:
+                    unclaimed.remove(i)
+                else:
+                    moved.append(form)
+            left_by_form: dict[Any, list[int]] = defaultdict(list)
+            for j in sorted(unclaimed, reverse=True):
+                left_by_form[old_forms[j]].append(j)
+            for form in moved:
+                if left_by_form.get(form):
+                    unclaimed.remove(left_by_form[form].pop())
+
             positions_match = not edited_beyond_secrets or len(edited) == len(unclaimed)
-            if positions_match and len(new_items) >= len(old_items) and set(edited) <= set(unclaimed):
+            if positions_match and len(new_items) >= len(old_items) and edited <= unclaimed:
                 pairs.update((i, i) for i in edited)
             elif len(edited) == 1 and len(unclaimed) == 1:
-                pairs[edited[0]] = unclaimed[0]
+                pairs[edited.pop()] = unclaimed.pop()
             else:
                 raise MaskedValueMergeError(path)
 

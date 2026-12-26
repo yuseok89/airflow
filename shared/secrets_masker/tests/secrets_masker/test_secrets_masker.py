@@ -1742,6 +1742,36 @@ class TestSecretsMaskerMerge:
                 },
                 id="new-secret-next-to-a-masked-one-after-remove-and-add",
             ),
+            pytest.param(
+                STORED_USERS,
+                {"users": [_user("alice", "A2"), _user("bob2", "***"), CAROL_SHOWN]},
+                {"users": [_user("alice", "A2"), _user("bob2", "B"), CAROL]},
+                id="new-secret-and-rename-another-in-place",
+            ),
+            pytest.param(
+                STORED_USERS,
+                {"users": [_user("bob2", "***"), _user("alice", "A2"), CAROL_SHOWN]},
+                {"users": [_user("bob2", "B"), _user("alice", "A2"), CAROL]},
+                id="new-secret-and-rename-another-swapped",
+            ),
+            pytest.param(
+                {"items": [{"name": "no-secret"}, BOB]},
+                {"items": [{"name": "edited"}, _user("bob2", "***")]},
+                {"items": [{"name": "edited"}, _user("bob2", "B")]},
+                id="edit-a-record-without-secrets-and-rename-another",
+            ),
+            pytest.param(
+                {"secrets": [{"id": "i1", "key": "k1"}, {"id": "i2", "key": "k2", "salt": "s2"}]},
+                {"secrets": [{"id": "***", "key": "k-new", "salt": "***"}]},
+                {"secrets": [{"id": "i2", "key": "k-new", "salt": "s2"}]},
+                id="sensitive-records-remove-one-and-new-secret",
+            ),
+            pytest.param(
+                {"password": {"a": {"b": {"c": {"d": {"e": ["P1", "P2"]}}}}}},
+                {"password": {"a": {"b": {"c": {"d": {"e": ["***", "P-new"]}}}}}},
+                {"password": {"a": {"b": {"c": {"d": {"e": ["P1", "P-new"]}}}}}},
+                id="list-shown-collapsed-into-the-mask",
+            ),
         ],
     )
     def test_merge_restores_list_items_from_their_own_stored_item(self, stored, submitted, expected):
