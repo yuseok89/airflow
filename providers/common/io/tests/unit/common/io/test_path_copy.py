@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import ast
+import errno
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -271,6 +272,141 @@ class TestCopyPrefix:
             copy_prefix(memory_root / "src", memory_root / "dst", chunk_size=chunk_size)
 
 
+def _find_folders(root: ObjectStoragePath) -> list[str]:
+    prefix = str(root.path).rstrip("/")
+    rows = list_prefix(root, include_folders=True)
+    return [path_copy._relative(row["name"], prefix) for row in rows if row["type"] == "directory"]
+
+
+def _build_rows(*keys: str) -> list[dict]:
+    return [{"name": f"bucket/src/{key}", "size": 0, "type": "file"} for key in keys]
+
+
+class TestEmptyFolders:
+    @pytest.fixture
+    def local(self, tmp_path):
+        src, dst = tmp_path / "src", tmp_path / "dst"
+        (src / "lonely" / "inner").mkdir(parents=True)
+        (src / "sub").mkdir()
+        (src / "sub" / "b.txt").write_bytes(b"b")
+        dst.mkdir()
+        return ObjectStoragePath(f"file://{src}"), ObjectStoragePath(f"file://{dst}")
+
+    @pytest.mark.parametrize("kwargs", [{"match_glob": "**"}, {"keep_structure": False}])
+    def test_not_created_when_only_files_are_asked_for(self, local, kwargs):
+        copy_prefix(*local, **kwargs)
+        assert "lonely" not in _find_folders(local[1])
+
+    def test_not_created_when_the_filter_drops_folder_rows(self, local):
+        copy_prefix(*local, entries_filter=lambda rows: [r for r in rows if r["type"] == "file"])
+        assert _find_folders(local[1]) == ["sub"]
+
+    def test_folder_whose_files_were_filtered_out_is_not_empty(self, local):
+        copy_prefix(*local, entries_filter=lambda rows: [r for r in rows if r["type"] == "directory"])
+        assert _find_folders(local[1]) == ["lonely", "lonely/inner"]
+
+    def test_destination_inside_source_is_left_out(self, local):
+        src, _ = local
+        dst = src / "backup"
+        dst.fs.makedirs(f"{dst.path}/old", exist_ok=True)
+        copy_prefix(src, dst)
+        assert _find_folders(dst) == ["lonely", "lonely/inner", "old", "sub"]
+
+    @pytest.mark.parametrize("if_exists", ["skip", "overwrite", "fail"])
+    def test_existing_folder_is_left_as_it_is(self, local, if_exists):
+        src, dst = local
+        kept = dst / "lonely" / "inner" / "kept.txt"
+        _write(dst, {"lonely/inner/kept.txt": b"kept"})
+        copied = copy_prefix(src, dst, if_exists=if_exists)
+        assert [item.relative_key for item in copied] == ["sub/b.txt"]
+        assert kept.read_bytes() == b"kept"
+
+    @pytest.mark.parametrize("if_exists", ["skip", "overwrite", "fail"])
+    def test_file_in_the_way_raises_before_copying(self, local, if_exists):
+        src, dst = local
+        _write(dst, {"lonely/inner": b"a file"})
+        with pytest.raises(FileExistsError, match="a file has the same name"):
+            copy_prefix(src, dst, if_exists=if_exists)
+        assert _read_all(dst) == {"lonely/inner": b"a file"}
+
+    @mock.patch.object(path_copy, "list_prefix", autospec=True)
+    def test_source_file_and_marker_of_the_same_name_raise_on_directories(self, mock_list, tmp_path):
+        mock_list.return_value = _build_rows("x", "x/")
+        with pytest.raises(FileExistsError, match="a file has the same name"):
+            copy_prefix(ObjectStoragePath("memory://bucket/src"), ObjectStoragePath(f"file://{tmp_path}"))
+
+    @mock.patch.object(path_copy, "list_prefix", autospec=True)
+    def test_dot_segment_marker_raises(self, mock_list, tmp_path):
+        mock_list.return_value = _build_rows("../../x/")
+        with pytest.raises(ValueError, match="has a '.' or '..' segment"):
+            copy_prefix(ObjectStoragePath("memory://bucket/src"), ObjectStoragePath(f"file://{tmp_path}/dst"))
+
+    @pytest.mark.parametrize(
+        ("protocol", "expected"),
+        [
+            ("s3", mock.call.pipe_file("bucket/x/", b"")),
+            ("gs", mock.call.pipe_file("bucket/x/", b"")),
+            ("abfs", mock.call.open("bucket/x", "wb", metadata={"hdi_isfolder": "true"})),
+            ("sftp", mock.call.makedirs("bucket/x", exist_ok=True)),
+        ],
+    )
+    def test_folder_is_created_the_way_the_storage_keeps_it(self, protocol, expected):
+        fs = mock.MagicMock(spec=MemoryFileSystem)
+        path_copy._create_folder(mock.Mock(spec=ObjectStoragePath, protocol=protocol, path="bucket/x", fs=fs))
+        assert fs.mock_calls[0] == expected
+
+    @pytest.mark.parametrize(("protocol", "raises"), [("s3", False), ("abfs", True)])
+    def test_only_a_slash_marker_can_sit_next_to_a_file(self, protocol, raises):
+        fs = mock.Mock(spec=MemoryFileSystem)
+        fs.info.return_value = {"type": "file"}
+        path = mock.Mock(spec=ObjectStoragePath, protocol=protocol, path="bucket/x", fs=fs)
+        dst = mock.MagicMock(spec=ObjectStoragePath, protocol=protocol)
+        dst.__truediv__.return_value = path
+        if raises:
+            with pytest.raises(FileExistsError):
+                path_copy._plan_folders(dst, ["x"], [])
+        else:
+            assert path_copy._plan_folders(dst, ["x"], []) == [path]
+
+    def test_existing_folder_is_not_written_again(self):
+        dst = mock.MagicMock(spec=ObjectStoragePath, protocol="s3")
+        dst.__truediv__.return_value.fs.info.return_value = {"type": "directory"}
+        assert path_copy._plan_folders(dst, ["x"], []) == []
+
+    @pytest.mark.parametrize("code", [errno.ENOENT, errno.EACCES])
+    def test_only_a_missing_path_counts_as_missing(self, code):
+        fs = mock.Mock(spec=MemoryFileSystem)
+        # smbprotocol's SMBOSError is an OSError with this errno, not a FileNotFoundError.
+        fs.info.side_effect = type("SMBOSError", (OSError,), {})(code, "failed")
+        path = mock.Mock(spec=ObjectStoragePath, path="share/x", fs=fs)
+        if code == errno.ENOENT:
+            assert path_copy._get_type(path) is None
+        else:
+            with pytest.raises(OSError, match="failed"):
+                path_copy._get_type(path)
+
+
+class TestAzureListing:
+    @pytest.mark.parametrize(
+        ("include_folders", "expected"),
+        [
+            (False, [("a.txt", "file"), ("empty.txt", "file")]),
+            (True, [("a.txt", "file"), ("empty.txt", "file"), ("marker", "directory")]),
+        ],
+    )
+    def test_marker_listed_as_an_empty_file_is_a_folder(self, include_folders, expected):
+        fs = mock.Mock(spec=MemoryFileSystem)
+        fs.find.return_value = {
+            f"c/src/{key}": {"name": f"c/src/{key}", "size": size, "type": "file"}
+            for key, size in {"a.txt": 1, "empty.txt": 0, "marker": 0}.items()
+        }
+        fs.info.side_effect = lambda name: {"type": "directory" if name == "c/src/marker" else "file"}
+        src = mock.Mock(spec=ObjectStoragePath, protocol="abfs", path="c/src", fs=fs)
+        rows = list_prefix(src, include_folders=include_folders)
+        assert [(row["name"].removeprefix("c/src/"), row["type"]) for row in rows] == expected
+        assert [call.args[0] for call in fs.info.mock_calls] == ["c/src/empty.txt", "c/src/marker"]
+
+
 class TestCopyObject:
     def test_failed_stream_removes_partial_destination(self, memory_root, tmp_path):
         _write(memory_root, {"src.bin": b"x" * 100})
@@ -460,6 +596,8 @@ def test_no_runtime_import_of_a_path_class():
     runtime_imports = [
         node.module
         for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("airflow")
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and node.module.startswith(("airflow.sdk", "airflow.io"))
     ]
     assert runtime_imports == []

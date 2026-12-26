@@ -32,6 +32,8 @@ leaves a partial object at the destination key (see :func:`copy_object`).
 from __future__ import annotations
 
 import contextlib
+import errno
+import logging
 import posixpath
 import re
 import shutil
@@ -39,6 +41,8 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, get_args
+
+from airflow.providers.common.io.folder_markers import strip_overlapping_folder_markers
 
 if TYPE_CHECKING:
     from fsspec import AbstractFileSystem
@@ -61,6 +65,8 @@ __all__ = [
     "validate_if_exists",
 ]
 
+log = logging.getLogger(__name__)
+
 #: Bytes read and written at a time when an object is streamed across stores.
 DEFAULT_CHUNK_SIZE = 8 * 1024 * 1024
 
@@ -70,7 +76,8 @@ IfExists = Literal["skip", "overwrite", "fail"]
 _IF_EXISTS_VALUES: tuple[str, ...] = get_args(IfExists)
 
 #: Callable that receives the rows of the one source listing and returns the rows to copy.
-#: Each row is a mapping with at least ``name``, ``size`` and ``type``.
+#: Each row is a mapping with at least ``name``, ``size`` and ``type``. A folder is a row whose
+#: ``type`` is ``directory`` or whose ``name`` ends in ``/``.
 EntriesFilter = Callable[[Sequence[Mapping[str, Any]]], Iterable[Mapping[str, Any]]]
 
 # Object stores have no directories, so nothing has to be created before a write.
@@ -81,6 +88,14 @@ _FLAT_PROTOCOLS = frozenset({"s3", "s3a", "gs", "gcs", "abfs", "abfss", "az", "a
 # other filesystem (local disk, memory, SFTP, HDFS, ...) writes the target in place, so a
 # failed write would leave a truncated object, and a rename is cheap.
 _OBJECT_STORE_PROTOCOLS = _FLAT_PROTOCOLS - {"memory"}
+
+# An empty folder is stored there as an empty object whose key ends in "/".
+_SLASH_MARKER_PROTOCOLS = frozenset({"s3", "s3a", "gs", "gcs"})
+
+# Azure Blob Storage and ADLS Gen2 share these schemes. A key ending in "/" cannot be written to
+# Gen2, while an empty blob with this metadata is a folder on both.
+_AZURE_PROTOCOLS = frozenset({"abfs", "abfss", "az", "adl"})
+_AZURE_FOLDER_METADATA = {"hdi_isfolder": "true"}
 
 
 @dataclass(frozen=True)
@@ -156,27 +171,33 @@ def compile_glob(pattern: str) -> re.Pattern[str]:
     return re.compile(glob_translate(pattern))
 
 
-def _skip_unrepresentable(entries: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    # A directory row is not an object, and a key ending in "/" cannot be written
-    # through a path (ObjectStoragePath drops the trailing slash). What to do with
-    # such folder markers per destination kind is decided by a dedicated filter.
-    return [
-        entry
-        for entry in entries
-        if entry.get("type") != "directory" and not str(entry.get("name", "")).endswith("/")
-    ]
+def _is_folder(row: Mapping[str, Any]) -> bool:
+    return row.get("type") == "directory" or str(row.get("name", "")).endswith("/")
 
 
-def list_prefix(src: ObjectStoragePath) -> list[dict[str, Any]]:
+def _check_segments(name: str, rel: str) -> None:
+    # Object stores accept such keys, but joined onto a path they resolve outside src and dst.
+    if any(part in (".", "..") for part in rel.split("/")):
+        raise ValueError(f"Source key {name!r} has a '.' or '..' segment and cannot be copied safely")
+
+
+def list_prefix(src: ObjectStoragePath, *, include_folders: bool = False) -> list[dict[str, Any]]:
     """
     List every object under ``src`` with a single ``find`` call.
 
-    No per-key ``info`` or ``exists`` call is made. A missing prefix returns an
-    empty list. Rows are sorted by name and keep ``name``, ``size`` and ``type``.
+    A missing prefix returns an empty list. Rows are sorted by name and keep
+    ``name``, ``size`` and ``type``.
+
+    No per-key ``info`` or ``exists`` call is made, except for the empty blobs of an
+    Azure source: adlfs lists a folder marker there like an empty file, without the
+    trailing slash, and only ``info`` tells the two apart.
+
+    :param include_folders: Also return a row for each folder the filesystem knows. Storage
+        with real directories lists an empty one only this way.
     """
     prefix = _prefix_of(src)
     try:
-        found = src.fs.find(prefix, detail=True)
+        found = src.fs.find(prefix, detail=True, withdirs=include_folders)
     except FileNotFoundError:
         return []
     rows = []
@@ -186,7 +207,21 @@ def list_prefix(src: ObjectStoragePath) -> list[dict[str, Any]]:
         rel = _relative(full, prefix)
         if not rel:
             continue
-        rows.append({"name": full, "size": info.get("size"), "type": info.get("type") or "file"})
+        kind = info.get("type") or "file"
+        if src.protocol in _AZURE_PROTOCOLS and kind == "file" and info.get("size") == 0:
+            kind = src.fs.info(full)["type"]
+            if kind == "directory" and not include_folders:
+                continue
+        rows.append({"name": full, "size": info.get("size"), "type": kind})
+    return rows
+
+
+def _list_source(src: ObjectStoragePath) -> Sequence[Mapping[str, Any]]:
+    rows = list_prefix(src, include_folders=True)
+    # One ``exists`` call, only when the listing is empty: a typo in ``src`` must not
+    # look like an empty folder and report success.
+    if not rows and not src.fs.exists(_prefix_of(src)):
+        raise FileNotFoundError(f"Source prefix {src} does not exist")
     return rows
 
 
@@ -210,8 +245,8 @@ def plan_prefix_copy(
     :param keep_structure: Keep the relative key under ``dst``. When false, each
         object is written as ``dst / <basename>``.
     :param entries_filter: Called once with the rows of the source listing; returns
-        the rows to copy. The default drops directory rows and keys that end in
-        ``/``. Use it to plug in a folder-marker policy.
+        the rows to copy. Folder rows it keeps are not part of the plan, see
+        :func:`copy_prefix` for what happens to them.
     :param entries: Rows of a listing already made, to avoid listing twice.
 
     When ``dst`` lies inside ``src`` on the same storage (``data/`` to ``data/backup/``),
@@ -226,20 +261,14 @@ def plan_prefix_copy(
     glob = compile_glob(match_glob) if match_glob is not None else None
     prefix = _prefix_of(src)
     nested = _nested_destination(src, dst)
-    rows: Sequence[Mapping[str, Any]]
-    if entries is None:
-        rows = list_prefix(src)
-        # One ``exists`` call, only when the listing is empty: a typo in ``src`` must not
-        # look like an empty folder and report success.
-        if not rows and not src.fs.exists(prefix):
-            raise FileNotFoundError(f"Source prefix {src} does not exist")
-    else:
-        rows = list(entries)
-    selected = list((entries_filter or _skip_unrepresentable)(rows))
+    rows = _list_source(src) if entries is None else list(entries)
+    selected = entries_filter(rows) if entries_filter else rows
 
     plan: list[CopyItem] = []
     owners: dict[str, str] = {}
     for row in selected:
+        if _is_folder(row):
+            continue
         name = str(row["name"])
         rel = _relative(name, prefix)
         if not rel:
@@ -248,9 +277,7 @@ def plan_prefix_copy(
             continue
         if glob is not None and not glob.fullmatch(rel):
             continue
-        # Object stores accept such keys, but joined onto a path they resolve outside src and dst.
-        if any(part in (".", "..") for part in rel.split("/")):
-            raise ValueError(f"Source key {name!r} has a '.' or '..' segment and cannot be copied safely")
+        _check_segments(name, rel)
         target = rel if keep_structure else rel.rstrip("/").rsplit("/", 1)[-1]
         if target in owners:
             raise ValueError(
@@ -260,6 +287,81 @@ def plan_prefix_copy(
         owners[target] = rel
         plan.append(CopyItem(source=src / rel, destination=dst / target, relative_key=target))
     return plan
+
+
+def _find_empty_folders(
+    src: ObjectStoragePath,
+    dst: ObjectStoragePath,
+    rows: Sequence[Mapping[str, Any]],
+    selected: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """
+    Return the relative keys of the folders in ``selected`` that hold nothing in ``rows``.
+
+    ``rows`` is the whole listing, so a folder whose files were all filtered out is not empty.
+    """
+    prefix = _prefix_of(src)
+    nested = _nested_destination(src, dst)
+
+    def get_key(row: Mapping[str, Any]) -> str:
+        rel = _relative(str(row["name"]), prefix).rstrip("/")
+        return f"{rel}/" if rel and _is_folder(row) else rel
+
+    kept, _ = strip_overlapping_folder_markers([key for row in rows if (key := get_key(row))])
+    empty = {key for key in kept if key.endswith("/")}
+    folders = []
+    for key in sorted({get_key(row) for row in selected} & empty):
+        if nested is not None and key.startswith(f"{nested}/"):
+            continue
+        _check_segments(key, key)
+        folders.append(key.rstrip("/"))
+    return folders
+
+
+def _get_type(path: ObjectStoragePath) -> str | None:
+    try:
+        return path.fs.info(str(path.path))["type"]
+    except FileNotFoundError:
+        return None
+    except OSError as err:
+        # smbprotocol raises its own OSError subclass for a missing path.
+        if err.errno == errno.ENOENT:
+            return None
+        raise
+
+
+def _plan_folders(
+    dst: ObjectStoragePath, folders: Iterable[str], files: Iterable[str]
+) -> list[ObjectStoragePath]:
+    """
+    Return the destination folders that have to be created.
+
+    :raises FileExistsError: if a file is, or would be written, where a folder has to go.
+    """
+    files = set(files)
+    # A key ending in "/" is an object of its own, so it can sit next to a file of the same name.
+    shares_name_with_file = (dst.protocol or "file") not in _SLASH_MARKER_PROTOCOLS
+    missing = []
+    for rel in folders:
+        path = dst / rel
+        existing = _get_type(path)
+        # Not left to the filesystem: FTP and SMB report success when a file is in the way.
+        if shares_name_with_file and (existing == "file" or rel in files):
+            raise FileExistsError(f"Cannot create the empty folder {path}: a file has the same name")
+        if existing != "directory":
+            missing.append(path)
+    return missing
+
+
+def _create_folder(path: ObjectStoragePath) -> None:
+    key = str(path.path).rstrip("/")
+    if path.protocol in _SLASH_MARKER_PROTOCOLS:
+        path.fs.pipe_file(f"{key}/", b"")
+    elif path.protocol in _AZURE_PROTOCOLS:
+        with path.fs.open(key, "wb", metadata=_AZURE_FOLDER_METADATA):
+            pass
+    else:
+        path.fs.makedirs(key, exist_ok=True)
 
 
 def _existing_keys(dst: ObjectStoragePath) -> set[str]:
@@ -406,6 +508,14 @@ def copy_prefix(
     The plan is computed and checked for destination collisions before the first
     object is written. Skipped keys are not in the returned list.
 
+    A folder that holds nothing at the source is created at the destination too, as a
+    directory where the storage has them and as a folder marker on an object store. It
+    is not in the returned list, which only names files. A folder that already exists is
+    left as it is, whatever ``if_exists`` says, and ``FileExistsError`` is raised before
+    anything is copied if a file has its name. No empty folder is created with
+    ``match_glob``, which selects files, or with ``keep_structure=False``. An
+    ``entries_filter`` that drops the folder rows turns this off.
+
     .. code-block:: python
 
         from airflow.providers.common.io.path_copy import copy_prefix
@@ -424,9 +534,13 @@ def copy_prefix(
     if chunk_size <= 0:
         raise ValueError(f"chunk_size must be positive, got {chunk_size}")
     validate_if_exists(if_exists)
-    plan = plan_prefix_copy(
-        src, dst, match_glob=match_glob, keep_structure=keep_structure, entries_filter=entries_filter
-    )
+    rows = _list_source(src)
+    selected = list(entries_filter(rows)) if entries_filter else rows
+    plan = plan_prefix_copy(src, dst, match_glob=match_glob, keep_structure=keep_structure, entries=selected)
+    folders: list[ObjectStoragePath] = []
+    if match_glob is None and keep_structure:
+        empty = _find_empty_folders(src, dst, rows, selected)
+        folders = _plan_folders(dst, empty, (item.relative_key for item in plan))
     existing = set() if if_exists == "overwrite" else _existing_keys(dst)
     if if_exists == "fail":
         clashes = sorted(item.relative_key for item in plan if item.relative_key in existing)
@@ -438,4 +552,7 @@ def copy_prefix(
             continue
         copy_object(item.source, item.destination, chunk_size=chunk_size)
         copied.append(item)
+    for folder in folders:
+        _create_folder(folder)
+        log.info("Created empty folder %s", folder)
     return copied

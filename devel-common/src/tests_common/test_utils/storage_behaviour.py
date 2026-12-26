@@ -85,6 +85,16 @@ def read_files(root: ObjectStoragePath) -> dict[str, bytes]:
     return result
 
 
+def read_folders(root: ObjectStoragePath) -> list[str]:
+    """Return the relative key of every folder under ``root``, however the storage keeps it."""
+    from airflow.providers.common.io.path_copy import list_prefix
+
+    prefix = str(root.path).strip("/")
+    rows = list_prefix(root, include_folders=True)
+    names = {str(r["name"]).strip("/") for r in rows if r["type"] == "directory" or r["name"].endswith("/")}
+    return sorted(name.removeprefix(f"{prefix}/") for name in names)
+
+
 def interrupt_copies(
     monkeypatch: pytest.MonkeyPatch, source_root: ObjectStoragePath, destination_root: ObjectStoragePath
 ) -> None:
@@ -155,6 +165,18 @@ class StorageBehaviourSuite:
         write_files(source_root, {"empty.txt": b""})
         self._copy(source_root, destination_root)
         assert read_files(destination_root) == {"empty.txt": b""}
+
+    def test_empty_folder_is_copied(self, source_root, destination_root):
+        from airflow.providers.common.io.path_copy import _create_folder
+
+        write_files(source_root, {"sub/b.txt": b"b"})
+        _create_folder(source_root / "lonely")
+        _create_folder(source_root / "sub" / "inner")
+        copied = self._copy(source_root, destination_root)
+        assert [item.relative_key for item in copied] == ["sub/b.txt"]
+        assert read_files(destination_root) == {"sub/b.txt": b"b"}
+        assert read_folders(destination_root) == ["lonely", "sub", "sub/inner"]
+        assert self._copy(source_root, destination_root) == []
 
     def test_glob_star_stays_in_one_path_component(self, source_root, destination_root):
         write_files(source_root, SAMPLE_FILES)

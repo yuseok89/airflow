@@ -85,5 +85,15 @@ plus a delete.
         dst = ObjectStoragePath("gs://archive/reports/2026/", conn_id="google_cloud_default")
         return [str(item.destination) for item in copy_prefix(src, dst, match_glob="**/*.csv")]
 
-Directory rows and keys that end in ``/`` are not copied by default. Pass ``entries_filter`` to apply
-a different folder-marker policy to the rows of the source listing.
+An empty folder at the source is kept, in the form the destination has for it.
+
+* Storage with directories (local disk, SFTP, FTP, SMB, ...) gets a directory.
+* S3 and GCS get a folder marker, an empty object whose key ends in ``/``.
+* Azure Blob Storage and ADLS Gen2 get an empty blob with the ``hdi_isfolder`` metadata, which ADLS Gen2
+  turns into a directory.
+
+A folder that holds something needs no marker, so its marker is not copied. Folders are never in the
+list ``copy_prefix`` returns. If a file at the destination has the name of an empty folder,
+``FileExistsError`` is raised before anything is copied, except on S3 and GCS, where both can exist.
+No empty folder is created with ``match_glob`` or ``keep_structure=False``. To turn this off, pass an
+``entries_filter`` that drops the rows whose ``type`` is ``directory`` or whose ``name`` ends in ``/``.
