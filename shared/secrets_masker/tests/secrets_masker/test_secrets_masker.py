@@ -1716,6 +1716,27 @@ class TestSecretsMaskerMerge:
                 {"items": ["plain", BOB]},
                 id="mixed-list-remove-record",
             ),
+            pytest.param(
+                {
+                    "users": [
+                        {"name": "alice", "password": "A", "token": "tA"},
+                        {"name": "bob", "password": "B", "token": "tB"},
+                    ]
+                },
+                {
+                    "users": [
+                        {"name": "bob", "password": "B2", "token": "***"},
+                        {"name": "dave", "password": "D", "token": "tD"},
+                    ]
+                },
+                {
+                    "users": [
+                        {"name": "bob", "password": "B2", "token": "tB"},
+                        {"name": "dave", "password": "D", "token": "tD"},
+                    ]
+                },
+                id="new-secret-next-to-a-masked-one-after-remove-and-add",
+            ),
         ],
     )
     def test_merge_restores_list_items_from_their_own_stored_item(self, stored, submitted, expected):
@@ -1738,6 +1759,12 @@ class TestSecretsMaskerMerge:
                 {"users": [_user("bob2", "***"), CAROL_SHOWN]},
                 "users",
                 id="remove-and-edit-another",
+            ),
+            pytest.param(
+                STORED_USERS,
+                {"users": [_user("bob2", "***"), CAROL_SHOWN, _user("dave", "D")]},
+                "users",
+                id="remove-rename-and-add",
             ),
             pytest.param(
                 STORED_USERS,
